@@ -48,7 +48,8 @@ def make_adapter(payload, *, status=200):
 
 def test_fetch_records_receipt_time_after_http_response():
     before = datetime.now(timezone.utc)
-    open_ms = int((before - timedelta(days=1)).timestamp() * 1000)
+    aligned_day = before.replace(hour=0, minute=0, second=0, microsecond=0)
+    open_ms = int((aligned_day - timedelta(days=1)).timestamp() * 1000)
     adapter, _ = make_adapter([row(open_ms)])
     try:
         feed = adapter.fetch("BTC/USDT", "1D")
