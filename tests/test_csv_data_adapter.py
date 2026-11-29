@@ -174,7 +174,7 @@ def test_import_rejects_timestamp_unit_mismatch_and_unaligned_open_time(tmp_path
     assert "not aligned" in feed.error
 
 
-def test_import_rejects_duplicate_and_out_of_order_candles(tmp_path):
+def test_import_collapses_exact_duplicates_and_rejects_conflicts_or_regressions(tmp_path):
     start = 1704067200000
     path = tmp_path / "duplicate.csv"
     path.write_text(_csv([
@@ -182,8 +182,17 @@ def test_import_rejects_duplicate_and_out_of_order_candles(tmp_path):
         _row(start, DAY_MS),
     ]))
     feed = CSVDataAdapter(path).load("BTC/USDT", "1D", now=NOW)
+    assert feed.error is None
+    assert feed.candles is not None
+    assert len(feed.candles) == 1
+
+    path.write_text(_csv([
+        _row(start, DAY_MS),
+        _row(start, DAY_MS, volume="13.0"),
+    ]))
+    feed = CSVDataAdapter(path).load("BTC/USDT", "1D", now=NOW)
     assert feed.candles is None
-    assert "duplicate" in feed.error
+    assert "conflicting candle payloads" in feed.error
 
     path.write_text(_csv([
         _row(start + DAY_MS, DAY_MS),
