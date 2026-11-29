@@ -314,6 +314,23 @@ def test_adapter_uses_injected_transport_without_real_network():
     assert len(requests) == 1
 
 
+def test_fetch_history_records_retrieval_time_after_pagination():
+    before = datetime.now(timezone.utc)
+    aligned_day = before.replace(hour=0, minute=0, second=0, microsecond=0)
+    open_ms = int((aligned_day - timedelta(days=1)).timestamp() * 1000)
+    adapter, _ = make_adapter([row(open_ms)])
+    try:
+        history = adapter.fetch_history(
+            "BTC/USDT", "1D", start_time_ms=open_ms,
+            end_time_ms=open_ms,
+        )
+    finally:
+        adapter.close()
+    after = datetime.now(timezone.utc)
+
+    assert before <= history.retrieved_at <= after
+
+
 def test_fetch_history_walks_multiple_pages_without_duplicates():
     first_open = int(datetime(2026, 11, 20, tzinfo=timezone.utc).timestamp() * 1000)
     opens = [first_open + index * DAY_MS for index in range(4)]
