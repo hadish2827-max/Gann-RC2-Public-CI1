@@ -135,24 +135,33 @@ class BinanceDataAdapter:
         try:
             reference = self.fetch_reference(symbol, timeframe, now=current)
         except BinanceTransportError as exc:
-            return self._error_feed(current, str(exc), "network")
+            received_at = current if now is not None else datetime.now(timezone.utc)
+            return self._error_feed(received_at, str(exc), "network")
         except BinanceAPIError as exc:
             match = re.search(r"HTTP (\d{3})", str(exc))
             status_code = int(match.group(1)) if match else 0
             error_type = "network" if status_code in {408, 425, 429} or status_code >= 500 else "data"
-            return self._error_feed(current, str(exc), error_type)
+            received_at = current if now is not None else datetime.now(timezone.utc)
+            return self._error_feed(received_at, str(exc), error_type)
         except (ProviderDataError, ValueError) as exc:
-            return self._error_feed(current, str(exc), "data")
+            received_at = current if now is not None else datetime.now(timezone.utc)
+            return self._error_feed(received_at, str(exc), "data")
 
         duration = timedelta(hours=4) if timeframe == "4H" else timedelta(days=1)
         # Strategy/cache feeds contain completed candles only. In particular,
         # an open current kline must not move last_candle_close_time into the future.
         candles = [candle for candle in reference.candles if candle.is_complete]
+        # Keep market-data freshness and retrieval time distinct. The
+        # request-start clock is used by the parser to conservatively decide
+        # whether a candle was already complete when the request began. In
+        # normal runtime, freshness and last_received_at use the clock after
+        # the HTTP response has been received.
+        received_at = current if now is not None else datetime.now(timezone.utc)
         if not candles:
-            return self._error_feed(current, "Binance returned no completed candles.", "data")
+            return self._error_feed(received_at, "Binance returned no completed candles.", "data")
 
         last_close = candles[-1].timestamp + duration
-        age = current - last_close
+        age = received_at - last_close
         stale_after = timedelta(hours=8) if timeframe == "4H" else timedelta(hours=24)
         critical_after = timedelta(hours=24) if timeframe == "4H" else timedelta(hours=72)
         if age < stale_after:
@@ -173,7 +182,7 @@ class BinanceDataAdapter:
         return DataFeedResult(
             candles=candles,
             status=status,
-            last_received_at=reference.retrieved_at,
+            last_received_at=received_at,
             last_candle_close_time=last_close,
             source=self.source,
             ohlcv_integrity=OHLCVIntegrity.VALID,
