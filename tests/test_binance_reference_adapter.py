@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
@@ -44,6 +44,22 @@ def make_adapter(payload, *, status=200):
 
     adapter = BinanceDataAdapter(transport=httpx.MockTransport(handler))
     return adapter, requests
+
+
+def test_fetch_records_receipt_time_after_http_response():
+    before = datetime.now(timezone.utc)
+    open_ms = int((before - timedelta(days=1)).timestamp() * 1000)
+    adapter, _ = make_adapter([row(open_ms)])
+    try:
+        feed = adapter.fetch("BTC/USDT", "1D")
+    finally:
+        adapter.close()
+    after = datetime.now(timezone.utc)
+
+    assert feed.last_received_at is not None
+    assert before <= feed.last_received_at <= after
+    assert feed.last_candle_close_time is not None
+    assert feed.last_received_at >= feed.last_candle_close_time
 
 
 def test_fetches_public_btcusdt_klines_and_uses_base_asset_volume():
