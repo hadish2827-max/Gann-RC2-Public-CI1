@@ -7,7 +7,7 @@ A deliberately narrow public mirror for reproducible validation of selected mark
 - Binance Spot BTCUSDT kline parsing and reference-adapter boundary tests
 - Integer timestamp conversion and validation
 - Candle ordering, duplicate/conflict handling, and pagination behavior
-- Deterministic offline tests using `httpx.MockTransport` on Linux and Windows
+- Deterministic offline tests for Binance and CSV adapters on Linux and Windows
 - A separate historical-data integration job that downloads pinned public Binance Vision archives, verifies SHA-256 checksums, and imports the CSV files
 
 ## Explicit exclusions
@@ -18,7 +18,7 @@ This repository does not contain the private project history, internal design do
 
 ```bash
 python -m pip install -r requirements-ci.txt
-python -m pytest -q tests/test_binance_reference_adapter.py
+python -m pytest -q tests/test_binance_reference_adapter.py tests/test_csv_data_adapter.py
 ```
 
 ## Run historical archive validation locally
