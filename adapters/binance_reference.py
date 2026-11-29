@@ -286,7 +286,8 @@ class BinanceDataAdapter:
 
         return BinanceHistoryResult(
             symbol="BTC/USDT", market="BTCUSDT", timeframe=timeframe,
-            candles=tuple(collected), retrieved_at=current,
+            candles=tuple(collected),
+            retrieved_at=current if now is not None else datetime.now(timezone.utc),
             pages_fetched=pages_fetched, pagination_complete=pagination_complete,
         )
 
