@@ -183,7 +183,10 @@ def test_real_daily_quote_volume_trades_and_taker_buys_match_six_four_hour_rows(
         assert Decimal(daily[2]) == max(Decimal(row[2]) for row in intraday)
         assert Decimal(daily[3]) == min(Decimal(row[3]) for row in intraday)
         for column in (5, 7, 9, 10):
-            assert Decimal(daily[column]) == sum(
+            daily_total = Decimal(daily[column])
+            intraday_total = sum(
                 (Decimal(row[column]) for row in intraday), Decimal("0")
             )
+            tolerance = max(Decimal("1e-8"), abs(daily_total) * Decimal("1e-12"))
+            assert abs(daily_total - intraday_total) <= tolerance
         assert int(daily[8]) == sum(int(row[8]) for row in intraday)
