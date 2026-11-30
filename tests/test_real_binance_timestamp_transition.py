@@ -31,6 +31,7 @@ CASES = (
         "filename": "BTCUSDT-1d-2024-12.csv",
         "expected_rows": 31,
         "timestamp_digits": 13,
+        "timeframe": "1D",
     },
     {
         "month": "2025-01",
@@ -41,6 +42,29 @@ CASES = (
         "filename": "BTCUSDT-1d-2025-01.csv",
         "expected_rows": 31,
         "timestamp_digits": 16,
+        "timeframe": "1D",
+    },
+    {
+        "month": "2024-12",
+        "url": (
+            "https://data.binance.vision/data/spot/monthly/klines/"
+            "BTCUSDT/4h/BTCUSDT-4h-2024-12.zip"
+        ),
+        "filename": "BTCUSDT-4h-2024-12.csv",
+        "expected_rows": 186,
+        "timestamp_digits": 13,
+        "timeframe": "4H",
+    },
+    {
+        "month": "2025-01",
+        "url": (
+            "https://data.binance.vision/data/spot/monthly/klines/"
+            "BTCUSDT/4h/BTCUSDT-4h-2025-01.zip"
+        ),
+        "filename": "BTCUSDT-4h-2025-01.csv",
+        "expected_rows": 186,
+        "timestamp_digits": 16,
+        "timeframe": "4H",
     },
 )
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
@@ -85,7 +109,7 @@ def test_real_archive_checksum_timestamp_unit_and_csv_import(case, tmp_path):
     csv_path.write_bytes(csv_bytes)
     feed = CSVDataAdapter(
         csv_path, reference_market="binance"
-    ).load("BTC/USDT", "1D", now=NOW)
+    ).load("BTC/USDT", case["timeframe"], now=NOW)
 
     assert feed.error is None, feed.error
     assert feed.candles is not None
