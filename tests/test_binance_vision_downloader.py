@@ -3,7 +3,6 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import hashlib
 import io
-from pathlib import Path
 import zipfile
 
 import pytest
