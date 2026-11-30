@@ -115,3 +115,19 @@ def test_archive_url_is_limited_to_spot_monthly_klines():
     assert url.endswith("/BTCUSDT/4h/BTCUSDT-4h-2024-12.zip")
     assert checksum == url + ".CHECKSUM"
     assert filename == "BTCUSDT-4h-2024-12.csv"
+
+
+
+def test_validate_csv_rejects_invalid_ohlc_relationship():
+    rows = _monthly_csv("1d", "2025-02").decode("utf-8").splitlines()
+    fields = rows[0].split(",")
+    fields[2] = "98"  # high below open, low and close
+    rows[0] = ",".join(fields)
+    with pytest.raises(downloader.ArchiveError, match="OHLC relationships"):
+        downloader.validate_csv(("\n".join(rows) + "\n").encode(), "1d", "2025-02")
+
+
+def test_validate_full_four_hour_month():
+    result = downloader.validate_csv(_monthly_csv("4h", "2025-02"), "4h", "2025-02")
+    assert result["rows"] == 168
+    assert result["interval_ms"] == 14_400_000
