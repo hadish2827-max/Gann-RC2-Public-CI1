@@ -21,7 +21,6 @@ import zipfile
 
 COLUMNS = 12
 INTERVALS = {"4h": 4 * 60 * 60 * 1000, "1d": 24 * 60 * 60 * 1000}
-MICROSECOND_START = datetime(2025, 1, 1, tzinfo=timezone.utc)
 CHECKSUM_RE = re.compile(r"(?i)\b([0-9a-f]{64})\b")
 
 
