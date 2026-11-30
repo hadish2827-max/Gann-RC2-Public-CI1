@@ -19,7 +19,7 @@ This repository does not contain the private project history, internal design do
 
 ```bash
 python -m pip install -r requirements-ci.txt
-python -m pytest -q tests/test_binance_reference_adapter.py tests/test_csv_data_adapter.py tests/test_binance_418_circuit_breaker.py
+python -m pytest -q tests/test_binance_reference_adapter.py tests/test_csv_data_adapter.py tests/test_binance_418_circuit_breaker.py tests/test_public_timestamp_validation.py tests/test_binance_vision_downloader.py
 ```
 
 ## Run historical archive validation locally
