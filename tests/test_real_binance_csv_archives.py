@@ -7,6 +7,7 @@ job rather than the ordinary offline unit-test suite.
 """
 from __future__ import annotations
 
+import csv
 import hashlib
 import io
 import re
@@ -15,6 +16,7 @@ import urllib.error
 import urllib.request
 import zipfile
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -71,6 +73,7 @@ def _sha256(content: bytes) -> str:
 def real_archive_feeds(tmp_path_factory):
     root = tmp_path_factory.mktemp("binance-real-spot-archives")
     feeds = {}
+    raw_rows = {}
     for label, spec in ARCHIVES.items():
         archive_url = spec["url"]
         archive_bytes = _download(archive_url)
@@ -94,6 +97,7 @@ def real_archive_feeds(tmp_path_factory):
             f"Extracted CSV differs from the uploaded {label} dataset"
         )
 
+        raw_rows[label] = list(csv.reader(io.StringIO(csv_bytes.decode("utf-8"))))
         csv_path = root / spec["csv_filename"]
         csv_path.write_bytes(csv_bytes)
         adapter = CSVDataAdapter(csv_path, reference_market="binance")
@@ -101,6 +105,7 @@ def real_archive_feeds(tmp_path_factory):
         assert feed.error is None, feed.error
         assert feed.candles is not None
         feeds[label] = feed
+    feeds["_raw_rows"] = raw_rows
     return feeds
 
 
@@ -148,3 +153,40 @@ def test_real_daily_ohlcv_matches_six_real_four_hour_candles(real_archive_feeds)
         assert day_candle.volume == pytest.approx(
             sum(item.volume for item in intraday), rel=1e-12, abs=1e-8
         )
+
+
+
+def test_real_daily_quote_volume_trades_and_taker_buys_match_six_four_hour_rows(real_archive_feeds):
+    raw = real_archive_feeds["_raw_rows"]
+    four_hour_rows = raw["4H"]
+    daily_rows = raw["1D"]
+
+    def utc_day(row):
+        token = row[0]
+        open_ms = int(token) // (1000 if len(token) == 16 else 1)
+        return datetime.fromtimestamp(open_ms / 1000, tz=timezone.utc).date()
+
+    intraday_by_day = {}
+    for row in four_hour_rows:
+        intraday_by_day.setdefault(utc_day(row), []).append(row)
+    daily_by_day = {utc_day(row): row for row in daily_rows}
+
+    assert len(daily_by_day) == 31
+    for day, daily in daily_by_day.items():
+        intraday = intraday_by_day[day]
+        assert len(intraday) == 6
+
+        # Binance columns: OHLCV at 1..5, quote volume 7, trades 8,
+        # taker-buy base volume 9, and taker-buy quote volume 10.
+        for column in (1, 4):
+            assert Decimal(daily[column]) == Decimal(intraday[0 if column == 1 else -1][column])
+        assert Decimal(daily[2]) == max(Decimal(row[2]) for row in intraday)
+        assert Decimal(daily[3]) == min(Decimal(row[3]) for row in intraday)
+        for column in (5, 7, 9, 10):
+            daily_total = Decimal(daily[column])
+            intraday_total = sum(
+                (Decimal(row[column]) for row in intraday), Decimal("0")
+            )
+            tolerance = max(Decimal("1e-8"), abs(daily_total) * Decimal("1e-12"))
+            assert abs(daily_total - intraday_total) <= tolerance
+        assert int(daily[8]) == sum(int(row[8]) for row in intraday)

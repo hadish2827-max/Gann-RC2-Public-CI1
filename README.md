@@ -19,7 +19,7 @@ This repository does not contain the private project history, internal design do
 
 ```bash
 python -m pip install -r requirements-ci.txt
-python -m pytest -q tests/test_binance_reference_adapter.py tests/test_csv_data_adapter.py tests/test_binance_418_circuit_breaker.py
+python -m pytest -q tests/test_binance_reference_adapter.py tests/test_csv_data_adapter.py tests/test_binance_418_circuit_breaker.py tests/test_public_timestamp_validation.py tests/test_binance_vision_downloader.py
 ```
 
 ## Run historical archive validation locally
@@ -27,3 +27,18 @@ python -m pytest -q tests/test_binance_reference_adapter.py tests/test_csv_data_
 ```bash
 python -m pytest -q tests/test_real_binance_csv_archives.py
 ```
+
+
+## Download a multi-year public Spot archive
+
+The standard-library downloader preserves the original ZIPs and official `.CHECKSUM` sidecars, verifies SHA-256, validates monthly candle continuity and OHLCV fields, extracts the original 12-column CSV, and writes `manifest.json`. It uses monthly files only; a 404 is recorded as an unavailable/pre-listing month and is never replaced with fabricated candles. Other download or integrity failures stop the run.
+
+On Windows (PowerShell or Command Prompt), from the repository root:
+
+```powershell
+python scripts/download_binance_vision_history.py --symbols BTCUSDT --intervals 4h 1d --start-month 2021-01 --output-dir binance-vision-history
+```
+
+The end month defaults to the last fully completed UTC month. The script keeps the ZIP archives under `archives/`, extracted files under `csv/`, and a machine-readable manifest at the output root. Binance Spot archive timestamps are milliseconds before 2025-01 and microseconds from 2025-01; the downloader checks that transition explicitly.
+
+The downloader only prepares and verifies public historical files. It does not run a trading strategy, backtest, or make claims about signal performance.
