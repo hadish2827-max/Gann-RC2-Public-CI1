@@ -4,7 +4,7 @@ import hashlib
 import pytest
 
 from adapters.csv_data import BINANCE_SPOT_KLINE_COLUMNS, CSVDataAdapter
-from core.contracts.datafeed import DataStatus, OHLCVIntegrity, VolumeUnit
+from core.contracts.datafeed import DataStatus, OHLCVIntegrity, VolumeUnit, canonical_candle_snapshot_hash
 
 
 NOW = datetime(2026, 11, 25, 12, 0, tzinfo=timezone.utc)
@@ -51,7 +51,8 @@ def test_imports_headerless_binance_spot_4h_csv_as_offline_base_volume(tmp_path)
     assert len(feed.candles) == 2
     assert feed.candles[0].volume == 12.5
     assert feed.last_candle_close_time == feed.candles[-1].timestamp + timedelta(hours=4)
-    assert feed.data_hash == hashlib.sha256(raw).hexdigest()
+    assert feed.source_data_hash == hashlib.sha256(raw).hexdigest()
+    assert feed.data_hash == canonical_candle_snapshot_hash(feed.candles)
 
 
 def test_import_accepts_exact_header_and_daily_microsecond_timestamps(tmp_path):
