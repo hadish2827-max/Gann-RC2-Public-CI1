@@ -79,3 +79,18 @@ def test_volume_denomination_is_part_of_snapshot_identity():
     quote_hash = canonical_candle_snapshot_hash(candles, VolumeUnit.QUOTE_ASSET)
 
     assert base_hash != quote_hash
+
+
+def test_datafeed_result_hash_binds_its_volume_unit():
+    common = {
+        "candles": [candle()],
+        "status": DataStatus.OFFLINE,
+        "last_received_at": datetime(2026, 1, 2, tzinfo=UTC),
+        "last_candle_close_time": datetime(2026, 1, 2, tzinfo=UTC),
+        "source": "fixture",
+        "ohlcv_integrity": OHLCVIntegrity.VALID,
+    }
+    base_feed = DataFeedResult(**common, volume_unit=VolumeUnit.BASE_ASSET)
+    quote_feed = DataFeedResult(**common, volume_unit=VolumeUnit.QUOTE_ASSET)
+
+    assert base_feed.data_hash != quote_feed.data_hash
