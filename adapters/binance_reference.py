@@ -171,14 +171,7 @@ class BinanceDataAdapter:
         else:
             status = DataStatus.CRITICALLY_STALE
 
-        canonical = [
-            [item.timestamp.isoformat(), item.open, item.high, item.low, item.close,
-             item.volume, item.is_complete]
-            for item in candles
-        ]
-        data_hash = hashlib.sha256(
-            json.dumps(canonical, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
-        ).hexdigest()
+
         return DataFeedResult(
             candles=candles,
             status=status,
@@ -186,7 +179,6 @@ class BinanceDataAdapter:
             last_candle_close_time=last_close,
             source=self.source,
             ohlcv_integrity=OHLCVIntegrity.VALID,
-            data_hash=data_hash,
             volume_unit=VolumeUnit.BASE_ASSET,
             error=None,
             error_type=None,
