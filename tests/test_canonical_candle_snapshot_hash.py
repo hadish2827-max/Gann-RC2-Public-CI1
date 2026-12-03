@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from core.contracts.datafeed import (
-    Candle, DataFeedResult, DataStatus, OHLCVIntegrity,
+    Candle, DataFeedResult, DataStatus, OHLCVIntegrity, VolumeUnit,
     canonical_candle_snapshot_hash,
 )
 
@@ -71,3 +71,11 @@ def test_datafeed_result_recomputes_hash_when_snapshot_changes():
 def test_hash_rejects_boolean_and_non_finite_prices(value):
     with pytest.raises(ValueError):
         canonical_candle_snapshot_hash((replace(candle(), close=value),))
+
+
+def test_volume_denomination_is_part_of_snapshot_identity():
+    candles = (candle(),)
+    base_hash = canonical_candle_snapshot_hash(candles, VolumeUnit.BASE_ASSET)
+    quote_hash = canonical_candle_snapshot_hash(candles, VolumeUnit.QUOTE_ASSET)
+
+    assert base_hash != quote_hash
