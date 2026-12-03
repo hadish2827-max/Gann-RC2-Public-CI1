@@ -52,10 +52,15 @@ class Candle:
     is_complete: bool
 
 
-def canonical_candle_snapshot_hash(candles: tuple[Candle, ...] | list[Candle]) -> str:
+def canonical_candle_snapshot_hash(
+    candles: tuple[Candle, ...] | list[Candle],
+    volume_unit: VolumeUnit | None = None,
+) -> str:
     """Provider-neutral identity for normalized OHLCV candle values."""
     if not isinstance(candles, (list, tuple)):
         raise TypeError("candles_must_be_a_list_or_tuple")
+    if volume_unit is not None and not isinstance(volume_unit, VolumeUnit):
+        raise TypeError("volume_unit_must_be_VolumeUnit_or_None")
     items: list[dict[str, object]] = []
     for index, candle in enumerate(candles):
         if not isinstance(candle, Candle):
@@ -83,7 +88,11 @@ def canonical_candle_snapshot_hash(candles: tuple[Candle, ...] | list[Candle]) -
             "volume_hex": None if candle.volume is None else float(candle.volume).hex(),
             "is_complete": candle.is_complete,
         })
-    payload = {"schema_version": "rc2-canonical-candle-snapshot-v1", "candles": items}
+    payload = {
+        "schema_version": "rc2-canonical-candle-snapshot-v1",
+        "volume_unit": volume_unit.value if volume_unit is not None else None,
+        "candles": items,
+    }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return "sha256:" + hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
@@ -117,7 +126,7 @@ class DataFeedResult:
         if any(not isinstance(candle, Candle) for candle in snapshot):
             raise TypeError("candles_must_contain_only_Candle_instances")
         object.__setattr__(self, "candles", snapshot)
-        canonical_hash = canonical_candle_snapshot_hash(snapshot)
+        canonical_hash = canonical_candle_snapshot_hash(snapshot, self.volume_unit)
         if self.source_data_hash is None and self.data_hash not in (None, canonical_hash):
             object.__setattr__(self, "source_data_hash", self.data_hash)
         object.__setattr__(self, "data_hash", canonical_hash)
