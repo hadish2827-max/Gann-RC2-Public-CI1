@@ -52,7 +52,7 @@ def test_imports_headerless_binance_spot_4h_csv_as_offline_base_volume(tmp_path)
     assert feed.candles[0].volume == 12.5
     assert feed.last_candle_close_time == feed.candles[-1].timestamp + timedelta(hours=4)
     assert feed.source_data_hash == hashlib.sha256(raw).hexdigest()
-    assert feed.data_hash == canonical_candle_snapshot_hash(feed.candles)
+    assert feed.data_hash == canonical_candle_snapshot_hash(feed.candles, feed.volume_unit)
 
 
 def test_import_accepts_exact_header_and_daily_microsecond_timestamps(tmp_path):
