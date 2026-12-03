@@ -53,7 +53,7 @@ class Candle:
 class DataFeedResult:
     """Provider-neutral result; market and retrieval timestamps stay separate."""
 
-    candles: list[Candle] | None
+    candles: tuple[Candle, ...] | None
     status: DataStatus
     last_received_at: datetime | None
     last_candle_close_time: datetime | None
@@ -63,3 +63,15 @@ class DataFeedResult:
     volume_unit: VolumeUnit | None = None
     error: str | None = None
     error_type: DataFeedErrorType | None = None
+
+    def __post_init__(self) -> None:
+        """Defensively freeze the nested candle collection."""
+        candles = self.candles
+        if candles is None:
+            return
+        if not isinstance(candles, (list, tuple)):
+            raise TypeError("candles_must_be_a_list_or_tuple_of_Candle")
+        snapshot = tuple(candles)
+        if any(not isinstance(candle, Candle) for candle in snapshot):
+            raise TypeError("candles_must_contain_only_Candle_instances")
+        object.__setattr__(self, "candles", snapshot)
