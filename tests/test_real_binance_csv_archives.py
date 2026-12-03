@@ -116,7 +116,7 @@ def test_uploaded_binance_archive_imports_through_csv_adapter(real_archive_feeds
     assert feed.volume_unit is VolumeUnit.BASE_ASSET
     assert feed.error is None
     assert feed.source_data_hash == expected["csv_sha256"]
-    assert feed.data_hash == canonical_candle_snapshot_hash(feed.candles)
+    assert feed.data_hash == canonical_candle_snapshot_hash(feed.candles, feed.volume_unit)
     assert all(candle.is_complete for candle in feed.candles)
     assert all(candle.volume is not None and candle.volume > 0 for candle in feed.candles)
 
