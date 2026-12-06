@@ -20,7 +20,9 @@ from pathlib import Path
 import pytest
 
 from adapters.csv_data import CSVDataAdapter
-from core.contracts.datafeed import DataStatus, OHLCVIntegrity, VolumeUnit
+from core.contracts.datafeed import (
+    DataStatus, OHLCVIntegrity, VolumeUnit, canonical_candle_snapshot_hash,
+)
 
 
 ARCHIVES = {
@@ -115,7 +117,9 @@ def test_uploaded_binance_archive_imports_through_csv_adapter(real_archive_feeds
     assert feed.ohlcv_integrity is OHLCVIntegrity.VALID
     assert feed.volume_unit is VolumeUnit.BASE_ASSET
     assert feed.error is None
-    assert feed.data_hash == expected["csv_sha256"]
+    # data_hash identifies normalized candles; source_data_hash identifies the exact CSV bytes.
+    assert feed.data_hash == canonical_candle_snapshot_hash(feed.candles, feed.volume_unit)
+    assert feed.source_data_hash == expected["csv_sha256"]
     assert all(candle.is_complete for candle in feed.candles)
     assert all(candle.volume is not None and candle.volume > 0 for candle in feed.candles)
 
