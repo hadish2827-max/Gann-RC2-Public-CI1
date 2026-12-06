@@ -1,3 +1,6 @@
+import hashlib
+import time
+from threading import Event, Lock, Thread
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -15,7 +18,10 @@ from adapters.market_data import (
     datetime_from_epoch_ms,
     parse_binance_klines,
 )
-from core.contracts.datafeed import DataFeedResult, DataStatus, VolumeUnit
+from core.contracts.datafeed import (
+    DataFeedResult, DataStatus, VolumeUnit, canonical_candle_snapshot_hash,
+)
+from services.trusted_receipt_time import TrustedReceiptTimeAnchor
 
 
 NOW = datetime(2026, 11, 25, 12, 0, tzinfo=timezone.utc)
@@ -44,23 +50,6 @@ def make_adapter(payload, *, status=200):
 
     adapter = BinanceDataAdapter(transport=httpx.MockTransport(handler))
     return adapter, requests
-
-
-def test_fetch_records_receipt_time_after_http_response():
-    before = datetime.now(timezone.utc)
-    aligned_day = before.replace(hour=0, minute=0, second=0, microsecond=0)
-    open_ms = int((aligned_day - timedelta(days=1)).timestamp() * 1000)
-    adapter, _ = make_adapter([row(open_ms)])
-    try:
-        feed = adapter.fetch("BTC/USDT", "1D")
-    finally:
-        adapter.close()
-    after = datetime.now(timezone.utc)
-
-    assert feed.last_received_at is not None
-    assert before <= feed.last_received_at <= after
-    assert feed.last_candle_close_time is not None
-    assert feed.last_received_at >= feed.last_candle_close_time
 
 
 def test_fetches_public_btcusdt_klines_and_uses_base_asset_volume():
@@ -175,6 +164,23 @@ def test_network_failure_is_distinct_from_invalid_market_data():
         adapter.close()
 
 
+def test_transport_failure_has_no_provider_receipt_timestamp():
+    def handler(request):
+        raise httpx.ConnectTimeout("timed out")
+
+    adapter = BinanceDataAdapter(transport=httpx.MockTransport(handler))
+    try:
+        result = adapter.fetch("BTC/USDT", "1D", now=NOW)
+    finally:
+        adapter.close()
+
+    assert result.status is DataStatus.OFFLINE
+    assert result.error_type == "network"
+    assert result.last_received_at is None
+    assert result.provenance is None
+    assert result.receipt_time_attestation is None
+
+
 def test_http_error_is_reported_as_api_error():
     adapter, _ = make_adapter({"code": -1003, "msg": "Too many requests"}, status=429)
     try:
@@ -212,6 +218,9 @@ def test_http_418_blocks_requests_until_explicit_manual_review():
         recovered = adapter.fetch("BTC/USDT", "1D", now=NOW)
         assert recovered.status is DataStatus.LIVE
         assert recovered.error is None
+        assert recovered.data_hash == canonical_candle_snapshot_hash(recovered.candles, recovered.volume_unit)
+        assert recovered.data_hash.startswith("sha256:")
+        assert recovered.source_data_hash == recovered.provenance.response_sha256
         assert len(requests) == 2
     finally:
         adapter.close()
@@ -576,3 +585,407 @@ def test_kline_parser_rejects_close_time_outside_inclusive_interval(close_time):
         parse_binance_klines(
             [row(close_time=close_time)], timeframe="1d", now=NOW
         )
+
+
+
+def test_reference_response_carries_request_provenance_and_raw_body_hash():
+    raw_body = httpx.Response(200, json=[row()]).content
+    def handler(request):
+        return httpx.Response(
+            200, content=raw_body,
+            headers={"Content-Type": "application/json", "Age": "3", "ETag": '"abc123"',
+                     "Date": "Wed, 25 Nov 2026 12:00:00 GMT"},
+        )
+
+    adapter = BinanceDataAdapter(transport=httpx.MockTransport(handler))
+    try:
+        result = adapter.fetch_reference("BTC/USDT", "1D", now=NOW)
+    finally:
+        adapter.close()
+
+    provenance = result.provenance
+    assert provenance is not None
+    assert provenance.request_id
+    assert len(provenance.request_id) == 32
+    assert provenance.endpoint == f"GET {BINANCE_KLINES_PATH}"
+    assert provenance.contract_id == "binance-spot-klines-v1"
+    assert provenance.request_started_at == NOW
+    assert provenance.response_received_at == NOW
+    assert provenance.response_sha256 == hashlib.sha256(raw_body).hexdigest()
+    assert provenance.http_status_code == 200
+    assert provenance.http_age == "3"
+    assert provenance.http_etag == '"abc123"'
+    assert provenance.http_date == "Wed, 25 Nov 2026 12:00:00 GMT"
+
+
+def test_each_history_page_retains_its_own_request_provenance():
+    first_open = int(datetime(2026, 11, 20, tzinfo=timezone.utc).timestamp() * 1000)
+    opens = [first_open + index * DAY_MS for index in range(3)]
+    def handler(request):
+        cursor = int(request.url.params["startTime"])
+        page_rows = [row(value) for value in opens if value >= cursor][:2]
+        return httpx.Response(200, json=page_rows)
+
+    adapter = BinanceDataAdapter(transport=httpx.MockTransport(handler))
+    try:
+        result = adapter.fetch_history(
+            "BTC/USDT", "1D", start_time_ms=opens[0],
+            end_time_ms=opens[-1], limit=2, max_pages=3, now=NOW,
+        )
+    finally:
+        adapter.close()
+
+    assert result.pages_fetched == 2
+    assert len(result.page_provenance) == 2
+    assert len({item.request_id for item in result.page_provenance}) == 2
+    assert all(item.response_sha256 for item in result.page_provenance)
+
+
+def test_live_feed_exposes_same_provenance_as_reference_response():
+    adapter, _ = make_adapter([row()])
+    try:
+        result = adapter.fetch("BTC/USDT", "1D", now=NOW)
+    finally:
+        adapter.close()
+
+    assert result.provenance is not None
+    assert result.provenance.response_sha256
+    assert result.last_received_at == result.provenance.response_received_at
+
+
+
+def test_runtime_provenance_records_response_time_after_request_start():
+    def handler(request):
+        time.sleep(0.02)
+        return httpx.Response(200, json=[row()])
+
+    adapter = BinanceDataAdapter(transport=httpx.MockTransport(handler))
+    try:
+        result = adapter.fetch("BTC/USDT", "1D")
+    finally:
+        adapter.close()
+
+    assert result.provenance is not None
+    assert result.provenance.response_received_at > result.provenance.request_started_at
+    assert result.last_received_at == result.provenance.response_received_at
+
+
+
+def test_http_429_error_feed_retains_response_provenance():
+    body = b'{"code":-1003,"msg":"Too many requests"}'
+    def handler(request):
+        return httpx.Response(
+            429, content=body,
+            headers={
+                "Age": "1",
+                "ETag": '"limited"',
+                "Date": "Wed, 25 Nov 2026 12:00:00 GMT",
+            },
+        )
+
+    adapter = BinanceDataAdapter(transport=httpx.MockTransport(handler))
+    try:
+        result = adapter.fetch("BTC/USDT", "1D", now=NOW)
+    finally:
+        adapter.close()
+
+    assert result.status is DataStatus.OFFLINE
+    assert result.provenance is not None
+    assert result.provenance.http_status_code == 429
+    assert result.provenance.response_sha256 == hashlib.sha256(body).hexdigest()
+    assert result.provenance.http_age == "1"
+    assert result.provenance.http_etag == '"limited"'
+
+
+def test_http_418_error_feed_retains_response_provenance():
+    body = b'{"code":-1003,"msg":"IP banned"}'
+    adapter = BinanceDataAdapter(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(418, content=body)
+        )
+    )
+    try:
+        result = adapter.fetch("BTC/USDT", "1D", now=NOW)
+    finally:
+        adapter.close()
+
+    assert result.status is DataStatus.OFFLINE
+    assert result.provenance is not None
+    assert result.provenance.http_status_code == 418
+    assert result.provenance.response_sha256 == hashlib.sha256(body).hexdigest()
+
+
+
+def test_invalid_success_response_retains_http_provenance():
+    body = b"{not-json"
+    adapter = BinanceDataAdapter(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, content=body)
+        )
+    )
+    try:
+        result = adapter.fetch("BTC/USDT", "1D", now=NOW)
+    finally:
+        adapter.close()
+
+    assert result.status is DataStatus.OFFLINE
+    assert result.provenance is not None
+    assert result.provenance.http_status_code == 200
+    assert result.provenance.response_sha256 == hashlib.sha256(body).hexdigest()
+    assert "valid JSON" in result.error
+
+
+
+def test_runtime_history_records_each_page_request_start_independently():
+    first_open = int(datetime(2026, 11, 20, tzinfo=timezone.utc).timestamp() * 1000)
+    opens = [first_open + index * DAY_MS for index in range(3)]
+
+    def handler(request):
+        time.sleep(0.02)
+        cursor = int(request.url.params["startTime"])
+        return httpx.Response(200, json=[row(value) for value in opens if value >= cursor][:2])
+
+    adapter = BinanceDataAdapter(transport=httpx.MockTransport(handler))
+    try:
+        result = adapter.fetch_history(
+            "BTC/USDT", "1D", start_time_ms=opens[0],
+            end_time_ms=opens[-1], limit=2, max_pages=3,
+        )
+    finally:
+        adapter.close()
+
+    assert result.pages_fetched == 2
+    assert len(result.page_provenance) == 2
+    first, second = result.page_provenance
+    assert second.request_started_at > first.request_started_at
+    assert first.response_received_at > first.request_started_at
+    assert second.response_received_at > second.request_started_at
+
+
+def test_http_418_circuit_breaker_blocks_concurrent_waiting_request():
+    first_request_entered = Event()
+    release_first_request = Event()
+    requests = []
+
+    class ObservedLock:
+        def __init__(self):
+            self._lock = Lock()
+            self._counter_lock = Lock()
+            self._attempts = 0
+            self.second_attempt = Event()
+
+        def __enter__(self):
+            with self._counter_lock:
+                self._attempts += 1
+                if self._attempts == 2:
+                    self.second_attempt.set()
+            self._lock.acquire()
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            self._lock.release()
+
+    def handler(request):
+        requests.append(request)
+        first_request_entered.set()
+        assert release_first_request.wait(timeout=2)
+        return httpx.Response(418, json={"code": -1003, "msg": "IP banned"})
+
+    adapter = BinanceDataAdapter(transport=httpx.MockTransport(handler))
+    observed_lock = ObservedLock()
+    adapter._request_lock = observed_lock
+    results = []
+    errors = []
+
+    def fetch():
+        try:
+            results.append(adapter.fetch("BTC/USDT", "1D", now=NOW))
+        except Exception as exc:  # surfaced below as a test failure
+            errors.append(exc)
+
+    first = Thread(target=fetch)
+    second = Thread(target=fetch)
+    try:
+        first.start()
+        assert first_request_entered.wait(timeout=2)
+        second.start()
+        # The second caller has reached the lock and is blocked behind request 1.
+        assert observed_lock.second_attempt.wait(timeout=2)
+        release_first_request.set()
+        first.join(timeout=2)
+        second.join(timeout=2)
+
+        assert not first.is_alive()
+        assert not second.is_alive()
+        assert errors == []
+        assert len(requests) == 1
+        assert len(results) == 2
+        assert all(result.status is DataStatus.OFFLINE for result in results)
+        assert all(result.error_type == "data" for result in results)
+        assert adapter.blocked_by_418 is True
+    finally:
+        release_first_request.set()
+        first.join(timeout=2)
+        second.join(timeout=2)
+        adapter.close()
+
+
+@pytest.mark.parametrize(
+    ("field_index", "value", "message"),
+    [
+        (7, "-1", "volumes must not be negative"),
+        (7, "nan", "must be finite"),
+        (7, "not-a-number", "is not numeric"),
+        (8, -1, "trade count must be a non-negative integer"),
+        (8, 1.5, "trade count must be a non-negative integer"),
+        (8, True, "trade count must be a non-negative integer"),
+        (9, "-0.1", "taker-buy volumes must not be negative"),
+        (10, "-1", "taker-buy volumes must not be negative"),
+        (9, "1.2501", "taker-buy base volume exceeds total base volume"),
+        (10, "112500.1", "taker-buy quote volume exceeds total quote volume"),
+    ],
+)
+def test_rejects_binance_kline_semantic_field_drift(field_index, value, message):
+    payload = row()
+    payload[field_index] = value
+
+    with pytest.raises(ProviderDataError, match=message):
+        parse_binance_klines([payload], timeframe="1d", now=NOW)
+
+
+def test_accepts_zero_trade_candle_with_zero_volume_fields():
+    payload = row(base_volume="0", quote_volume="0")
+    payload[8] = 0
+    payload[9] = "0"
+    payload[10] = "0"
+
+    candles = parse_binance_klines([payload], timeframe="1d", now=NOW)
+
+    assert len(candles) == 1
+    assert candles[0].volume == 0
+
+
+@pytest.mark.parametrize(
+    ("trade_count", "base_volume", "quote_volume", "message"),
+    [
+        (0, "1.25", "112500", "non-zero volume but zero trades"),
+        (100, "0", "0", "trades but zero total volume"),
+        (100, "1.25", "0", "trades but zero total volume"),
+    ],
+)
+def test_rejects_trade_count_and_total_volume_inconsistency(
+    trade_count, base_volume, quote_volume, message
+):
+    payload = row(base_volume=base_volume, quote_volume=quote_volume)
+    payload[8] = trade_count
+
+    with pytest.raises(ProviderDataError, match=message):
+        parse_binance_klines([payload], timeframe="1d", now=NOW)
+
+
+def test_accepts_ascii_integer_string_trade_count_from_csv_rows():
+    payload = row()
+    payload[8] = "100"
+
+    candles = parse_binance_klines([payload], timeframe="1d", now=NOW)
+
+    assert len(candles) == 1
+    assert candles[0].volume == 1.25
+
+
+def test_http_error_uses_trusted_receipt_attestation_when_anchor_is_active():
+    from datetime import timedelta
+
+    ticks = iter([1_000_000_000])
+    anchor_time = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)
+    anchor = TrustedReceiptTimeAnchor(
+        trusted_utc_at_anchor=anchor_time,
+        monotonic_anchor_ns=900_000_000,
+        session_id="session-http-error",
+        reference_id="https-date-quorum:test-a,test-b",
+        measurement_id="sha256:" + "c" * 64,
+        uncertainty=timedelta(milliseconds=12),
+        valid_until_monotonic_ns=2_000_000_000,
+    )
+    adapter = BinanceDataAdapter(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(429, json={"code": -1003, "msg": "Too many requests"})
+        ),
+        monotonic_ns=lambda: next(ticks),
+    )
+    adapter.set_receipt_time_anchor(anchor)
+    try:
+        result = adapter.fetch("BTC/USDT", "1D")
+    finally:
+        adapter.set_receipt_time_anchor(None)
+        adapter.close()
+
+    assert result.status is DataStatus.OFFLINE
+    assert result.error_type == "network"
+    assert result.last_received_at == anchor_time + timedelta(milliseconds=100)
+    assert result.receipt_time_attestation is not None
+    assert result.receipt_time_attestation.session_id == anchor.session_id
+    assert result.provenance is not None
+    assert result.provenance.response_received_at != result.last_received_at
+
+
+def test_runtime_fetch_uses_trusted_receipt_anchor_and_preserves_host_clock_provenance():
+    from datetime import timedelta
+
+    ticks = iter([1_000_000_000])
+    anchor_time = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)
+    anchor = TrustedReceiptTimeAnchor(
+        trusted_utc_at_anchor=anchor_time,
+        monotonic_anchor_ns=900_000_000,
+        session_id="session-rc2-test",
+        reference_id="https-date-quorum:test-a,test-b",
+        measurement_id="sha256:" + "a" * 64,
+        uncertainty=timedelta(milliseconds=12),
+        valid_until_monotonic_ns=2_000_000_000,
+    )
+    adapter = BinanceDataAdapter(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=[row()])),
+        monotonic_ns=lambda: next(ticks),
+    )
+    adapter.set_receipt_time_anchor(anchor)
+    try:
+        result = adapter.fetch("BTC/USDT", "1D")
+    finally:
+        adapter.set_receipt_time_anchor(None)
+        adapter.close()
+
+    assert result.receipt_time_attestation is not None
+    assert result.last_received_at == anchor_time + timedelta(milliseconds=100)
+    assert result.receipt_time_attestation.receipt_monotonic_ns == 1_000_000_000
+    assert result.receipt_time_attestation.session_id == anchor.session_id
+    assert result.receipt_time_attestation.uncertainty_microseconds == 12_000
+    assert result.provenance.response_received_at != result.last_received_at
+    assert result.provenance.response_received_at.tzinfo is not None
+
+
+def test_runtime_fetch_fails_closed_when_trusted_receipt_anchor_is_expired():
+    ticks = iter([2_000_000_001])
+    anchor = TrustedReceiptTimeAnchor(
+        trusted_utc_at_anchor=datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc),
+        monotonic_anchor_ns=1_000_000_000,
+        session_id="session-expired",
+        reference_id="https-date-quorum:test-a,test-b",
+        measurement_id="sha256:" + "b" * 64,
+        uncertainty=timedelta(milliseconds=10),
+        valid_until_monotonic_ns=2_000_000_000,
+    )
+    adapter = BinanceDataAdapter(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=[row()])),
+        monotonic_ns=lambda: next(ticks),
+    )
+    adapter.set_receipt_time_anchor(anchor)
+    try:
+        result = adapter.fetch("BTC/USDT", "1D")
+    finally:
+        adapter.close()
+
+    assert result.status is DataStatus.OFFLINE
+    assert result.candles is None
+    assert result.last_received_at is None
+    assert result.receipt_time_attestation is None
+    assert "trusted_receipt_time_projection_rejected" in result.error
