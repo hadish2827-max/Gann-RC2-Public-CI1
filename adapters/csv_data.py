@@ -138,6 +138,10 @@ class CSVDataAdapter:
                     raise CSVImportError(
                         f"Row {row_number} open_time and close_time use different timestamp units."
                     )
+                if not open_token.isascii() or not close_token.isascii():
+                    raise CSVImportError(
+                        f"Row {row_number} timestamps must use ASCII digits."
+                    )
                 open_ms = _timestamp_to_ms(open_token, f"row {row_number} open_time")
                 close_ms = _timestamp_to_ms(close_token, f"row {row_number} close_time")
                 expected_digits = 16 if open_ms >= _MICROSECOND_START_MS else 13
@@ -145,6 +149,17 @@ class CSVDataAdapter:
                     raise CSVImportError(
                         f"Row {row_number} timestamp unit does not match Binance Spot's 2025-01-01 unit change."
                     )
+                if expected_digits == 16:
+                    # Binance Spot microsecond close_time is the final
+                    # microsecond of the candle (..999999), unlike open_time.
+                    if int(open_token) % 1000 != 0:
+                        raise CSVImportError(
+                            f"Row {row_number} microsecond open_time must be millisecond-aligned."
+                        )
+                    if int(close_token) % 1000 != 999:
+                        raise CSVImportError(
+                            f"Row {row_number} microsecond close_time must end at the final microsecond."
+                        )
                 if open_ms % interval_ms != 0:
                     raise CSVImportError(
                         f"Row {row_number} open_time is not aligned to UTC {timeframe}."
@@ -173,7 +188,7 @@ class CSVDataAdapter:
                 last_candle_close_time=last_close,
                 source=self.source,
                 ohlcv_integrity=OHLCVIntegrity.VALID,
-                data_hash=digest,
+                source_data_hash=digest,
                 volume_unit=VolumeUnit.BASE_ASSET,
                 error=None,
                 error_type=None,
@@ -185,7 +200,7 @@ class CSVDataAdapter:
         self,
         received_at: datetime,
         message: str,
-        data_hash: str | None,
+        source_data_hash: str | None,
     ) -> DataFeedResult:
         return DataFeedResult(
             candles=None,
@@ -194,7 +209,7 @@ class CSVDataAdapter:
             last_candle_close_time=None,
             source=self.source,
             ohlcv_integrity=OHLCVIntegrity.UNKNOWN,
-            data_hash=data_hash,
+            source_data_hash=source_data_hash,
             volume_unit=None,
             error=message,
             error_type="data",
