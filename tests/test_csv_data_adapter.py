@@ -4,7 +4,7 @@ import hashlib
 import pytest
 
 from adapters.csv_data import BINANCE_SPOT_KLINE_COLUMNS, CSVDataAdapter
-from core.contracts.datafeed import DataStatus, OHLCVIntegrity, VolumeUnit
+from core.contracts.datafeed import DataStatus, OHLCVIntegrity, VolumeUnit, canonical_candle_snapshot_hash
 
 
 NOW = datetime(2026, 11, 25, 12, 0, tzinfo=timezone.utc)
@@ -17,10 +17,11 @@ def _row(open_time: int, interval_ms: int, *, microseconds: bool = False,
          close_time: int | None = None, volume: str = "12.5") -> list[str]:
     multiplier = 1000 if microseconds else 1
     close = open_time + interval_ms - 1 if close_time is None else close_time
+    close_raw = (open_time + interval_ms) * multiplier - 1 if microseconds and close_time is None else close * multiplier
     return [
         str(open_time * multiplier),
         "90000", "92000", "89000", "91000", volume,
-        str(close * multiplier), "1130000", "1000", "6.2", "560000", "0",
+        str(close_raw), "1130000", "1000", "6.2", "560000", "0",
     ]
 
 
@@ -51,7 +52,8 @@ def test_imports_headerless_binance_spot_4h_csv_as_offline_base_volume(tmp_path)
     assert len(feed.candles) == 2
     assert feed.candles[0].volume == 12.5
     assert feed.last_candle_close_time == feed.candles[-1].timestamp + timedelta(hours=4)
-    assert feed.data_hash == hashlib.sha256(raw).hexdigest()
+    assert feed.source_data_hash == hashlib.sha256(raw).hexdigest()
+    assert feed.data_hash == canonical_candle_snapshot_hash(feed.candles, feed.volume_unit)
 
 
 def test_import_accepts_exact_header_and_daily_microsecond_timestamps(tmp_path):
@@ -265,3 +267,29 @@ def test_one_file_can_cross_2025_timestamp_unit_boundary(tmp_path):
     assert len(feed.candles) == 2
     assert feed.candles[0].timestamp == datetime(2024, 12, 31, 20, 0, tzinfo=timezone.utc)
     assert feed.candles[1].timestamp == datetime(2025, 1, 1, 0, 0, tzinfo=timezone.utc)
+
+
+def test_import_rejects_microsecond_close_time_not_at_final_microsecond(tmp_path):
+    start = int(datetime(2025, 1, 1, tzinfo=timezone.utc).timestamp() * 1000)
+    row = _row(start, DAY_MS, microseconds=True)
+    row[6] = str(int(row[6]) - 1)
+    path = tmp_path / "bad-microsecond-close.csv"
+    path.write_text(_csv([row]))
+
+    feed = CSVDataAdapter(path).load("BTC/USDT", "1D", now=NOW)
+
+    assert feed.candles is None
+    assert "final microsecond" in feed.error
+
+
+def test_import_rejects_non_ascii_timestamp_digits(tmp_path):
+    start = int(datetime(2025, 1, 1, tzinfo=timezone.utc).timestamp() * 1000)
+    row = _row(start, DAY_MS, microseconds=True)
+    row[0] = row[0].translate(str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩"))
+    path = tmp_path / "unicode-timestamp.csv"
+    path.write_text(_csv([row]), encoding="utf-8")
+
+    feed = CSVDataAdapter(path).load("BTC/USDT", "1D", now=NOW)
+
+    assert feed.candles is None
+    assert "ASCII digits" in feed.error
