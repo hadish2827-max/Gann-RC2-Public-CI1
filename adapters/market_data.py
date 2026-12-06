@@ -37,6 +37,7 @@ class OHLCPoint:
     low: float
     close: float
     is_complete: bool
+    provider_close_time_ms: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,6 +183,7 @@ def parse_coingecko_ohlc(
         points.append(OHLCPoint(
             timestamp=close_time - duration, open=open_, high=high, low=low,
             close=close, is_complete=close_time <= current,
+            provider_close_time_ms=close_ms,
         ))
     ordered = _ensure_ordered_unique(points)
     for previous, current_point in zip(ordered, ordered[1:]):
@@ -218,13 +220,61 @@ def parse_binance_klines(
         low = _number(row[3], f"kline row {index} low")
         close = _number(row[4], f"kline row {index} close")
         volume = _number(row[5], f"kline row {index} base volume")
+        quote_volume = _number(row[7], f"kline row {index} quote volume")
+        raw_trade_count = row[8]
+        if type(raw_trade_count) is int:
+            trade_count = raw_trade_count
+        elif (
+            isinstance(raw_trade_count, str)
+            and raw_trade_count
+            and raw_trade_count.isascii()
+            and raw_trade_count.isdigit()
+        ):
+            trade_count = int(raw_trade_count)
+        else:
+            raise ProviderDataError(
+                f"kline row {index} trade count must be a non-negative integer"
+            )
+        if trade_count < 0:
+            raise ProviderDataError(
+                f"kline row {index} trade count must be a non-negative integer"
+            )
+        taker_buy_base_volume = _number(
+            row[9], f"kline row {index} taker-buy base volume"
+        )
+        taker_buy_quote_volume = _number(
+            row[10], f"kline row {index} taker-buy quote volume"
+        )
         _validate_ohlc(open_, high, low, close)
-        if volume < 0:
-            raise ProviderDataError("volume must not be negative")
+        if volume < 0 or quote_volume < 0:
+            raise ProviderDataError("base and quote volumes must not be negative")
+        if trade_count == 0 and (volume != 0 or quote_volume != 0):
+            raise ProviderDataError(
+                f"kline row {index} has non-zero volume but zero trades"
+            )
+        if trade_count > 0 and (volume <= 0 or quote_volume <= 0):
+            raise ProviderDataError(
+                f"kline row {index} has trades but zero total volume"
+            )
+        if taker_buy_base_volume < 0 or taker_buy_quote_volume < 0:
+            raise ProviderDataError("taker-buy volumes must not be negative")
+        # Taker-buy quantities are subsets of the corresponding total volume.
+        # A tiny relative tolerance only absorbs float representation noise.
+        tolerance = 1e-12
+        if taker_buy_base_volume > volume * (1.0 + tolerance) + tolerance:
+            raise ProviderDataError(
+                f"kline row {index} taker-buy base volume exceeds total base volume"
+            )
+        if taker_buy_quote_volume > quote_volume * (1.0 + tolerance) + tolerance:
+            raise ProviderDataError(
+                f"kline row {index} taker-buy quote volume exceeds total quote volume"
+            )
         candles.append(Candle(
             timestamp=datetime_from_epoch_ms(open_time, f"kline row {index} open time"),
             open=open_, high=high, low=low, close=close, volume=volume,
             is_complete=current_ms > expected_close_time,
+            provider_open_time_ms=open_time,
+            provider_close_time_ms=close_time,
         ))
     return _ensure_ordered_unique(candles)
 
