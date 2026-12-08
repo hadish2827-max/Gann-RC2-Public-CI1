@@ -37,7 +37,15 @@ The archive-import assertion distinguishes the two hash domains:
 - `data_hash`: canonical identity of normalized candles.
 - `source_data_hash`: SHA-256 of the exact imported CSV bytes.
 
-The cache timestamp-identity regression for RC2 Scenario 134 is included as a strict expected failure until snapshot-level reconciliation is implemented. An XFAIL is an explicitly open defect, not a passing acceptance criterion.
+Scenario 134 is fixed on PR branch `fix/scenario-134-historical-timestamp-regression-2026-12-08`: suspicious historical timestamp shifts are rejected before replacing the last-valid cache. The strict XFAIL has been removed. The guard is deliberately conservative because identical OHLCV values can naturally recur; ambiguous matches require explicit reconciliation. This does not yet provide a versioned historical-correction store.
+
+PR #4 validation run #55 (commit `740cb3946d96e008ff4b0323d1f18c988bb19608`):
+- Linux / Python 3.11: 104 passed
+- Windows / Python 3.11: 104 passed
+- Real Binance historical CSV import: 3 passed
+- No XFAILs in either offline adapter job.
+
+PR #4 remains open and unmerged; this result validates the PR head, not public `main`.
 
 Latest completed public workflow: [run #53](https://github.com/hadish2827-max/Gann-RC2-Public-CI1/actions/runs/47629933963)
 - Linux / Python 3.11: 101 passed, 1 xfailed
