@@ -45,14 +45,6 @@ def _feed(candles: list[Candle]) -> DataFeedResult:
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Open RC2 Scenario 134: cache compares common candle timestamps but "
-        "does not reconcile a historical row moved to a new aligned timestamp "
-        "when the latest snapshot close advances."
-    ),
-)
 def test_cache_rejects_historical_timestamp_shift_when_snapshot_advances(tmp_path):
     cache = JsonFileDataFeedCache(tmp_path)
     day = datetime(2026, 11, 24, tzinfo=timezone.utc)
@@ -74,3 +66,52 @@ def test_cache_rejects_historical_timestamp_shift_when_snapshot_advances(tmp_pat
 
     with pytest.raises(CacheWriteRejectedError, match="historical|timestamp|snapshot"):
         cache.save(KEY, revised)
+
+
+def test_cache_rejection_preserves_last_valid_snapshot_after_timestamp_shift(tmp_path):
+    cache = JsonFileDataFeedCache(tmp_path)
+    day = datetime(2026, 11, 24, tzinfo=timezone.utc)
+    original = _feed([
+        _candle(day, 90_500.0),
+        _candle(day + FOUR_HOURS, 91_000.0),
+    ])
+    cache.save(KEY, original)
+
+    revised = _feed([
+        _candle(day + FOUR_HOURS, 91_000.0),
+        _candle(day + 2 * FOUR_HOURS, 90_500.0),
+        _candle(day + 3 * FOUR_HOURS, 92_000.0),
+    ])
+    with pytest.raises(CacheWriteRejectedError, match="historical timestamp"):
+        cache.save(KEY, revised)
+
+    preserved = cache.load(KEY)
+    assert preserved is not None
+    assert preserved.status is DataStatus.OFFLINE
+    assert [candle.timestamp for candle in preserved.candles] == [
+        day, day + FOUR_HOURS,
+    ]
+    assert [candle.close for candle in preserved.candles] == [90_500.0, 91_000.0]
+
+
+def test_cache_accepts_append_only_snapshot_without_historical_rewrites(tmp_path):
+    cache = JsonFileDataFeedCache(tmp_path)
+    day = datetime(2026, 11, 24, tzinfo=timezone.utc)
+    original = _feed([
+        _candle(day, 90_500.0),
+        _candle(day + FOUR_HOURS, 91_000.0),
+    ])
+    cache.save(KEY, original)
+
+    appended = _feed([
+        _candle(day, 90_500.0),
+        _candle(day + FOUR_HOURS, 91_000.0),
+        _candle(day + 2 * FOUR_HOURS, 92_000.0),
+    ])
+    cache.save(KEY, appended)
+
+    stored = cache.load(KEY)
+    assert stored is not None
+    assert [candle.timestamp for candle in stored.candles] == [
+        day, day + FOUR_HOURS, day + 2 * FOUR_HOURS,
+    ]
