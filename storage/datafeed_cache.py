@@ -187,13 +187,44 @@ class JsonFileDataFeedCache:
                 existing_by_time = {
                     item["timestamp"]: item for item in existing_feed["candles"]
                 }
+                incoming_by_time = {
+                    item["timestamp"]: item for item in incoming_feed["candles"]
+                }
+                core_fields = (
+                    "open", "high", "low", "close", "volume", "is_complete",
+                )
+
+                # A row that disappears at its old timestamp and reappears
+                # with identical market values at a different timestamp is
+                # evidence of a possible historical timestamp shift. It is
+                # ambiguous with a naturally repeated OHLCV candle, so fail
+                # closed and require explicit reconciliation rather than
+                # silently rewriting the last-valid snapshot.
+                removed_candles = [
+                    item for timestamp, item in existing_by_time.items()
+                    if timestamp not in incoming_by_time
+                ]
+                added_candles = [
+                    item for timestamp, item in incoming_by_time.items()
+                    if timestamp not in existing_by_time
+                ]
+                removed_signatures = {
+                    tuple(item.get(field) for field in core_fields)
+                    for item in removed_candles
+                }
+                if any(
+                    tuple(item.get(field) for field in core_fields) in removed_signatures
+                    for item in added_candles
+                ):
+                    raise CacheWriteRejectedError(
+                        "A historical candle appears at a different timestamp; "
+                        "historical timestamp reconciliation is required."
+                    )
+
                 for incoming_candle in incoming_feed["candles"]:
                     previous_candle = existing_by_time.get(incoming_candle["timestamp"])
                     if previous_candle is None:
                         continue
-                    core_fields = (
-                        "open", "high", "low", "close", "volume", "is_complete",
-                    )
                     if any(
                         previous_candle.get(field) != incoming_candle.get(field)
                         for field in core_fields
