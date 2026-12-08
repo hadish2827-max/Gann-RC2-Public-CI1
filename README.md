@@ -37,21 +37,25 @@ The archive-import assertion distinguishes the two hash domains:
 - `data_hash`: canonical identity of normalized candles.
 - `source_data_hash`: SHA-256 of the exact imported CSV bytes.
 
-Scenario 134 is fixed on PR branch `fix/scenario-134-historical-timestamp-regression-2026-12-08`: suspicious historical timestamp shifts are rejected before replacing the last-valid cache. The strict XFAIL has been removed. The guard is deliberately conservative because identical OHLCV values can naturally recur; ambiguous matches require explicit reconciliation. This does not yet provide a versioned historical-correction store.
+Scenario 134 is fixed and merged to public `main` via PR #4 (merge commit `c6c792110436d69c083ac260aa4a35c0867a65d3`). Suspicious historical timestamp shifts are rejected before replacing the last-valid cache. The strict XFAIL has been removed. The guard is deliberately conservative because identical OHLCV values can naturally recur; ambiguous matches require explicit reconciliation. This does not yet provide a versioned historical-correction store.
 
-PR #4 validation run #55 (commit `740cb3946d96e008ff4b0323d1f18c988bb19608`):
+Final PR-head validation run #57:
 - Linux / Python 3.11: 104 passed
 - Windows / Python 3.11: 104 passed
 - Real Binance historical CSV import: 3 passed
 - No XFAILs in either offline adapter job.
 
-PR #4 remains open and unmerged; this result validates the PR head, not public `main`.
+Post-merge public `main` validation run #58:
+- Linux / Python 3.11: 104 passed
+- Windows / Python 3.11: 104 passed
+- Real Binance historical CSV import: 3 passed
+- All three jobs completed successfully.
 
-Latest completed public `main` workflow: [run #54](https://github.com/hadish2827-max/Gann-RC2-Public-CI1/actions/runs/47630008080)
-- Linux / Python 3.11: 101 passed, 1 xfailed
-- Windows / Python 3.11: 101 passed, 1 xfailed
+Latest completed public `main` code-validation run before this README refresh: [run #58](https://github.com/hadish2827-max/Gann-RC2-Public-CI1/actions/runs/48129947845)
+- Linux / Python 3.11: 104 passed
+- Windows / Python 3.11: 104 passed
 - Real Binance historical CSV import: 3 passed
 
-The XFAIL in run #54 was Scenario 134; it is removed and passes on PR #4 as recorded above.
+Run #54's Scenario 134 XFAIL is resolved by the merged change.
 
 The real-archive job downloads public Binance Vision archives, verifies official checksums and pinned CSV bytes, and imports them as OFFLINE data. It does not call the live market API.
