@@ -47,9 +47,11 @@ PR #4 validation run #55 (commit `740cb3946d96e008ff4b0323d1f18c988bb19608`):
 
 PR #4 remains open and unmerged; this result validates the PR head, not public `main`.
 
-Latest completed public workflow: [run #53](https://github.com/hadish2827-max/Gann-RC2-Public-CI1/actions/runs/47629933963)
+Latest completed public `main` workflow: [run #54](https://github.com/hadish2827-max/Gann-RC2-Public-CI1/actions/runs/47630008080)
 - Linux / Python 3.11: 101 passed, 1 xfailed
 - Windows / Python 3.11: 101 passed, 1 xfailed
 - Real Binance historical CSV import: 3 passed
+
+The XFAIL in run #54 was Scenario 134; it is removed and passes on PR #4 as recorded above.
 
 The real-archive job downloads public Binance Vision archives, verifies official checksums and pinned CSV bytes, and imports them as OFFLINE data. It does not call the live market API.
